@@ -1,13 +1,17 @@
 use super::*;
 
 fn render(template: &str, args: &[(&str, Arg)]) -> String {
-    Template::try_from(template)
+    let mut buf = String::new();
+    
+    Parts::try_from(template)
         .unwrap_or_else(|e| panic!("{template:?}: {e}"))
-        .render(args)
+        .render_to(&mut buf, args);
+
+    buf
 }
 
 fn error(template: &str) -> &'static str {
-    Template::try_from(template).expect_err(template)
+    Parts::try_from(template).expect_err(template)
 }
 
 // Identifiers and text.
@@ -140,10 +144,10 @@ fn plural_names_are_validated() {
         "{é|=1: x}",
         "{n{|=1: x}",
     ] {
-        assert!(Template::try_from(template).is_err(), "{template:?}");
+        assert!(Parts::try_from(template).is_err(), "{template:?}");
     }
-    assert!(Template::try_from("{n_1|=1: x}").is_ok());
-    assert!(Template::try_from("{1|=1: x}").is_ok());
+    assert!(Parts::try_from("{n_1|=1: x}").is_ok());
+    assert!(Parts::try_from("{1|=1: x}").is_ok());
 }
 
 // Errors.
@@ -174,11 +178,11 @@ fn unquoted_opening_brace_in_rule_text_is_an_error() {
         "{n|=`{y}`}",
         "{n|=1: a `{` b}",
     ] {
-        assert!(Template::try_from(template).is_ok(), "{template:?} should compile");
+        assert!(Parts::try_from(template).is_ok(), "{template:?} should compile");
     }
 
     // A `{` outside any plural placeholder is not affected.
-    assert!(Template::try_from("a {{ b {n|=1: x}").is_ok());
+    assert!(Parts::try_from("a {{ b {n|=1: x}").is_ok());
 }
 
 #[test]
@@ -211,11 +215,11 @@ fn rule_errors_are_passed_through() {
         error("{n|=5-1: x}"),
         "selector range lower bound is greater than its upper bound"
     );
-    assert!(Template::try_from("{n|=1000: x}").is_err());
-    assert!(Template::try_from("{n|=255: x}").is_err());
-    assert!(Template::try_from("{n|=1: item| items: all}").is_err());
+    assert!(Parts::try_from("{n|=1000: x}").is_err());
+    assert!(Parts::try_from("{n|=255: x}").is_err());
+    assert!(Parts::try_from("{n|=1: item| items: all}").is_err());
     // An error in a later placeholder is found as well.
-    assert!(Template::try_from("{x} {n|?: x}").is_err());
+    assert!(Parts::try_from("{x} {n|?: x}").is_err());
 }
 
 // Structure and size.
@@ -231,9 +235,9 @@ fn templates_have_no_empty_text_parts() {
         ("a{x}b", 3),
         ("{{", 1),
     ] {
-        let compiled = Template::try_from(template).unwrap();
-        assert_eq!(compiled.parts.len(), parts, "{template:?}: {:?}", compiled.parts);
-        for part in compiled.parts.iter() {
+        let compiled = Parts::try_from(template).unwrap();
+        assert_eq!(compiled.inner.len(), parts, "{template:?}: {:?}", compiled.inner);
+        for part in compiled.inner.iter() {
             if let Part::Text(text) = part {
                 assert!(!text.is_empty(), "{template:?}");
             }
@@ -243,8 +247,8 @@ fn templates_have_no_empty_text_parts() {
 
 #[test]
 fn parts_are_compiled_in_order() {
-    let compiled = Template::try_from("a{x}b{n|=1: c}d").unwrap();
-    let parts = &*compiled.parts;
+    let compiled = Parts::try_from("a{x}b{n|=1: c}d").unwrap();
+    let parts = &*compiled.inner;
     assert_eq!(parts.len(), 5);
     assert!(matches!(&parts[0], Part::Text(t) if &**t == "a"));
     assert!(matches!(&parts[1], Part::Variable { name } if &**name == "x"));
@@ -255,16 +259,16 @@ fn parts_are_compiled_in_order() {
 
 #[test]
 fn buffer_size_estimate() {
-    let size = |template: &str| Template::try_from(template).unwrap().bufsize;
+    let size = |template: &str| Parts::try_from(template).unwrap().bufsize;
     assert_eq!(size(""), 0);
     assert_eq!(size("abc"), 3);
     assert_eq!(size("é"), 2);
-    assert_eq!(size("abc{x}"), 3 + Template::ESTIMATED_VAR_LEN);
-    assert_eq!(size("{x}{n|=1: a| b}"), 2 * Template::ESTIMATED_VAR_LEN);
-    assert_eq!(size("é{x}ü"), 4 + Template::ESTIMATED_VAR_LEN);
+    assert_eq!(size("abc{x}"), 3 + Parts::ESTIMATED_VAR_LEN);
+    assert_eq!(size("{x}{n|=1: a| b}"), 2 * Parts::ESTIMATED_VAR_LEN);
+    assert_eq!(size("é{x}ü"), 4 + Parts::ESTIMATED_VAR_LEN);
     // A doubled brace is one byte of text.
     assert_eq!(size("{{x}"), 3);
-    assert_eq!(size("{{{x}"), 1 + Template::ESTIMATED_VAR_LEN);
+    assert_eq!(size("{{{x}"), 1 + Parts::ESTIMATED_VAR_LEN);
 }
 
 // Arguments.

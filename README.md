@@ -485,17 +485,17 @@ Results:
 
 | Benchmark          | Description            |   `t!` |  `wt!` |
 | ------------------ | ---------------------- | -----: | -----: |
-| `text`             | No placeholders        |  46 ns |  32 ns |
-| `simple`           | Single integer         |  51 ns |  40 ns |
-| `simple<-string`   | Single string          |  51 ns |  40 ns |
-| `simple<-float`    | Single float           |  70 ns |  59 ns |
-| `simple (x10)`     | 10 integers            | 114 ns | 101 ns |
-| `plural_en`        | English integer plural |  59 ns |  53 ns |
-| `plural_en<-float` | English float plural   |  79 ns |  70 ns |
-| `plural_en (x10)`  | 10 plural integers     | 186 ns | 173 ns |
-| `plural_fr<-float` | French float plural    |  79 ns |  69 ns |
-| `plural_ru`        | Russian integer plural |  64 ns |  56 ns |
-| `plural_ru<-float` | Russian float plural   |  79 ns |  67 ns |
+| `text`             | No placeholders        |  52 ns |  33 ns |
+| `simple`           | Single integer         |  56 ns |  42 ns |
+| `simple<-string`   | Single string          |  55 ns |  40 ns |
+| `simple<-float`    | Single float           |  77 ns |  58 ns |
+| `simple (x10)`     | 10 integers            | 122 ns | 106 ns |
+| `plural_en`        | English integer plural |  64 ns |  53 ns |
+| `plural_en<-float` | English float plural   |  84 ns |  70 ns |
+| `plural_en (x10)`  | 10 plural integers     | 196 ns | 176 ns |
+| `plural_fr<-float` | French float plural    |  86 ns |  69 ns |
+| `plural_ru`        | Russian integer plural |  69 ns |  56 ns |
+| `plural_ru<-float` | Russian float plural   |  84 ns |  67 ns |
 
 Every `t!` call allocates and returns one `String`, so the allocator matters.
 Calling `wt!` writes to an already existing buffer, skipping the initial allocation.

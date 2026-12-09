@@ -28,7 +28,7 @@ static GRACE_PERIOD: AtomicU64 = AtomicU64::new(60);
 /// Sets how long the old storage is kept alive in memory after
 /// calling [`reinit`]. This delay is 60 seconds by default.
 pub fn set_grace_period(seconds: NonZero<u64>) {
-    GRACE_PERIOD.store(seconds.get(), Ordering::Relaxed);
+    GRACE_PERIOD.store(seconds.get(), Ordering::Release);
 }
 
 /// Initializes the localization store from a `directory`. The `fallback`
@@ -54,7 +54,7 @@ pub fn set_grace_period(seconds: NonZero<u64>) {
 /// t!(lang(), messages.greet, name);
 /// ```
 pub fn init(fallback: impl Into<Box<str>>, directory: impl AsRef<Path>) -> Result<(), Error> {
-    let loader = yaml::Yaml::new(fallback, directory)?;
+    let loader = Yaml::new(fallback, directory)?;
     init_with(loader)
 }
 
@@ -77,7 +77,7 @@ pub fn init(fallback: impl Into<Box<str>>, directory: impl AsRef<Path>) -> Resul
 /// Use a grace period far longer than any stall you consider possible, or use
 /// [`reinit_leak`], which never frees the old storage and has no such requirement.
 pub unsafe fn reinit(fallback: impl Into<Box<str>>, directory: impl AsRef<Path>) -> Result<(), Error> {
-    let loader = yaml::Yaml::new(fallback, directory)?;
+    let loader = Yaml::new(fallback, directory)?;
     unsafe { reinit_with(loader) }
 }
 
@@ -87,7 +87,7 @@ pub unsafe fn reinit(fallback: impl Into<Box<str>>, directory: impl AsRef<Path>)
 ///
 /// May return an [`Error`]. Can be used instead of [`init`].
 pub fn reinit_leak(fallback: impl Into<Box<str>>, directory: impl AsRef<Path>) -> Result<(), Error> {
-    let loader = yaml::Yaml::new(fallback, directory)?;
+    let loader = Yaml::new(fallback, directory)?;
     reinit_leak_with(loader)
 }
 
@@ -187,19 +187,94 @@ enum Part {
     Plural { name: Box<str>, rules: plural::Ruleset },
 }
 
-/// A compiled representation of a translation value.
 #[derive(Debug)]
 struct Template {
-    /// List of the compiled template parts.
-    parts: Box<[Part]>,
+    variants: Box<[Parts]>,
+}
+
+impl Template {
+    /// Renders a template into a new [`String`] and returns it.
+    fn render(&self, args: &[(&str, Arg<'_>)]) -> String {
+        let mut output = String::new();
+        self.render_to(&mut output, args);
+
+        output
+    }
+
+    /// Selects a variant and renders it into a buffer.
+    #[inline(always)]
+    fn render_to(&self, output: &mut String, args: &[(&str, Arg<'_>)]) {
+        let parts = if self.variants.len() != 1 {
+            let i = fastrand::usize(..self.variants.len());
+            unsafe { self.variants.get_unchecked(i) }
+        } else {
+            unsafe { self.variants.get_unchecked(0) }
+        };
+
+        parts.render_to(output, args);
+    }
+}
+
+impl TryFrom<&[String]> for Template {
+    type Error = &'static str;
+
+    fn try_from(src: &[String]) -> Result<Self, Self::Error> {
+        let mut out = Vec::with_capacity(src.len());
+        for template in src {
+            out.push(Parts::try_from(&**template)?);
+        }
+        Ok(Self {
+            variants: out.into_boxed_slice(),
+        })
+    }
+}
+
+#[derive(Debug)]
+struct Parts {
+    inner: Box<[Part]>,
     /// Estimated size of a rendered template.
     ///
-    /// It is calculated during parsing.
-    /// Used as the size of the string buffer in [`Template::render`].
+    /// Calculated during parsing.
+    /// Used to reserve buffer caacity in [`Self::render_to`].
     bufsize: usize,
 }
 
-impl TryFrom<&str> for Template {
+impl Parts {
+    /// Estimated size of a placeholder's rendered value.
+    const ESTIMATED_VAR_LEN: usize = 32;
+
+    /// Iterates over the [`Part`]s and
+    /// renders each one in a way corresponding to its
+    /// variant into the `output` buffer.
+    #[inline(always)]
+    fn render_to(&self, output: &mut String, args: &[(&str, Arg<'_>)]) {
+        /// Find an [`Arg`] by its `name` in a list of `args`.
+        #[inline]
+        fn find_arg<'a>(args: &'a [(&str, Arg<'a>)], name: &str) -> Option<&'a Arg<'a>> {
+            args.iter().find_map(|(arg_name, value)| (*arg_name == name).then_some(value))
+        }
+
+        output.reserve(self.bufsize);
+
+        for part in self.inner.iter() {
+            match part {
+                Part::Text(text) => output.push_str(text),
+
+                Part::Variable { name } =>
+                    if let Some(arg) = find_arg(args, name) {
+                        arg.write_to(output);
+                    },
+
+                Part::Plural { name, rules } =>
+                    if let Some(arg) = find_arg(args, name) {
+                        rules.render(output, arg);
+                    },
+            }
+        }
+    }
+}
+
+impl TryFrom<&str> for Parts {
     type Error = &'static str;
 
     fn try_from(src: &str) -> Result<Self, Self::Error> {
@@ -284,50 +359,9 @@ impl TryFrom<&str> for Template {
         }
 
         Ok(Self {
-            parts: out.into_boxed_slice(),
+            inner: out.into_boxed_slice(),
             bufsize,
         })
-    }
-}
-
-impl Template {
-    /// Estimated size of a placeholder's rendered value.
-    const ESTIMATED_VAR_LEN: usize = 32;
-
-    /// Renders a template into a new [`String`] and returns it.
-    fn render(&self, args: &[(&str, Arg<'_>)]) -> String {
-        let mut output = String::with_capacity(self.bufsize);
-        self.render_to(&mut output, args);
-
-        output
-    }
-
-    /// Iterates over the [`Part`]s of a template and
-    /// renders each part in a way corresponding to its
-    /// variant into the `output` buffer.
-    #[inline(always)]
-    fn render_to(&self, output: &mut String, args: &[(&str, Arg<'_>)]) {
-        /// Find an [`Arg`] by its `name` in a list of `args`.
-        #[inline]
-        fn find_arg<'a>(args: &'a [(&str, Arg<'a>)], name: &str) -> Option<&'a Arg<'a>> {
-            args.iter().find_map(|(arg_name, value)| (*arg_name == name).then_some(value))
-        }
-
-        for part in self.parts.iter() {
-            match part {
-                Part::Text(text) => output.push_str(text),
-
-                Part::Variable { name } =>
-                    if let Some(arg) = find_arg(args, name) {
-                        arg.write_to(output);
-                    },
-
-                Part::Plural { name, rules } =>
-                    if let Some(arg) = find_arg(args, name) {
-                        rules.render(output, arg);
-                    },
-            }
-        }
     }
 }
 
@@ -507,14 +541,11 @@ fn fetch_template(locale: &str, key: &str) -> Option<&'static Template> {
 /// locale, unless the `stringify-missing-keys` feature is enabled, in which case
 /// it returns the translation key.
 #[cold]
-fn missing_key(locale: &str, key: &str) -> String {
-    #[cfg(feature = "stringify-missing-keys")]
-    {
-        let _ = locale;
-        key.to_string()
-    }
+fn missing_key(_locale: &str, key: &str) -> String {
     #[cfg(not(feature = "stringify-missing-keys"))]
-    panic!("translation '{key}' not found in locale '{locale}' and fallback locale");
+    panic!("translation '{key}' not found in locale '{_locale}' and fallback locale");
+    #[cfg(feature = "stringify-missing-keys")]
+    key.to_string()
 }
 
 /// Used by the proc-macros to convert a
@@ -543,7 +574,7 @@ pub fn __get(locale: &str, key: &str, args: &[(&str, Arg<'_>)]) -> String {
 pub fn __write(output: &mut String, locale: &str, key: &str, args: &[(&str, Arg<'_>)]) {
     match fetch_template(locale, key) {
         Some(template) => {
-            output.reserve(template.bufsize);
+            //output.reserve(template.bufsize);
             template.render_to(output, args);
         },
         None => output.push_str(&missing_key(locale, key)),

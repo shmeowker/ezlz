@@ -13,7 +13,7 @@ use crate::loader::Loader;
 ///
 /// Each file with `.yml` or `.yaml` extension in a directory becomes
 /// a locale with dotted YAML mappings as translation keys.
-/// Mapping keys and values must be strings.
+/// Mapping keys and values must be strings (or string sequences for random values).
 ///
 /// Uses a stack-based lazy flattening iterator to traverse nested YAML mappings.
 pub struct Yaml {
@@ -113,7 +113,7 @@ impl Loader for Yaml {
         Ok(None)
     }
 
-    fn next_kv(&mut self) -> Result<Option<(String, String)>, Error> {
+    fn next_kv(&mut self) -> Result<Option<(String, Vec<String>)>, Error> {
         while let Some((prefix, iter)) = self.stack.last_mut() {
             if let Some((key, value)) = iter.next() {
                 let Value::String(key) = key else {
@@ -123,16 +123,30 @@ impl Loader for Yaml {
                     });
                 };
 
-                let full_key = if prefix.is_empty() {
-                    key
-                } else {
-                    format!("{}.{}", prefix, key)
-                };
+                let full_key = if prefix.is_empty() { key } else { format!("{prefix}.{key}") };
 
                 match value {
-                    Value::String(value) => return Ok(Some((full_key, value))),
+                    Value::String(value) => return Ok(Some((full_key, vec![value]))),
 
                     Value::Mapping(map) => self.stack.push((full_key, map.into_iter())),
+
+                    Value::Sequence(sequence) => {
+                        let mut out = Vec::with_capacity(sequence.len());
+
+                        for variant in sequence {
+                            match variant {
+                                Value::String(str) => out.push(str),
+
+                                invalid =>
+                                    return Err(Error::Value {
+                                        path: self.path.clone(),
+                                        message: format!("sequence values must be strings, got {invalid:?}"),
+                                    }),
+                            }
+                        }
+
+                        return Ok(Some((full_key, out)));
+                    },
 
                     invalid =>
                         return Err(Error::Value {

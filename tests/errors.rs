@@ -44,7 +44,7 @@ fn values_must_be_strings() {
         ("number", "k: 5\n"),
         ("bool", "k: true\n"),
         ("null", "k:\n"),
-        ("sequence", "k:\n  - a\n  - b\n"),
+        ("sequence", "k:\n  - 1\n  - 2\n"),
         ("nested", "a:\n  b:\n    c: 1.5\n"),
         ("empty", ""),
     ] {

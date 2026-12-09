@@ -52,13 +52,13 @@ pub trait Loader {
     /// Advance an internal iterator to the next key-value pair of the current locale
     /// and return that pair as (key, value) tuple.
     ///
-    /// If a key is built from a nested mapping, its path must use dots as separators.
+    /// If a key is built from nested mappings, its path must use dots as separators.
     ///
     /// If there is no more translations in the locale, return `Ok(None)`.
     /// If something goes wrong, return `Err`.
     ///
     /// This handle is never called before [`Self::next_lang`].
-    fn next_kv(&mut self) -> Result<Option<(String, String)>, Error>;
+    fn next_kv(&mut self) -> Result<Option<(String, Vec<String>)>, Error>;
 }
 
 /// Runs a loader and validates its outputs.
@@ -130,7 +130,7 @@ where
     ///
     /// Returns [`Error::InvalidTemplate`] if the template failed to parse or
     /// [`Error::DuplicateKey`] if its key was already used.
-    fn insert_template(&mut self, lang: &str, key: String, value: String) -> Result<(), Error> {
+    fn insert_template(&mut self, lang: &str, key: String, value: Vec<String>) -> Result<(), Error> {
         let Some(locale) = self.frame.locales.get_mut(lang) else {
             unreachable!("lang was reserved before calling this");
         };
