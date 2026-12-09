@@ -219,10 +219,16 @@ impl TryFrom<&[String]> for Template {
     type Error = &'static str;
 
     fn try_from(src: &[String]) -> Result<Self, Self::Error> {
+        if src.is_empty() {
+            return Err("at least one value must be provided");
+        }
+        
         let mut out = Vec::with_capacity(src.len());
+        
         for template in src {
             out.push(Parts::try_from(&**template)?);
         }
+        
         Ok(Self {
             variants: out.into_boxed_slice(),
         })
